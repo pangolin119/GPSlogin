@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>我的經緯度</title>
+<style>
+:root{--bg:#e8f0ee;--card:#fff;--ink:#12302e;--sub:#4d6966;--line:#b9ceca;--go:#0b6e66;--on:#fff;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1f1e;--card:#172c2a;--ink:#e4f2ef;--sub:#9dbab5;--line:#34514d;--go:#58cbbd;--on:#0f1f1e;color-scheme:dark}}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font-family:system-ui,"Noto Sans TC",sans-serif}
+main{width:min(90%,420px);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px}
+h1{margin:0 0 16px;font-size:1.4rem}
+dl{margin:0}
+dt{color:var(--sub);font-size:.9rem;margin-top:12px}
+dd{margin:0;font-size:2rem;font-variant-numeric:tabular-nums;border-bottom:1px solid var(--line)}
+dd.small{font-size:1.1rem}
+p{color:var(--sub);line-height:1.6;min-height:1.6em}
+button,a{font:inherit;display:block;width:100%;box-sizing:border-box;text-align:center;padding:12px;border-radius:8px;margin-top:8px;cursor:pointer}
+button{border:1px solid var(--go);background:var(--go);color:var(--on)}
+button.alt{background:none;color:var(--go)}
+button:disabled{opacity:.5;cursor:default}
+a{color:var(--go)}
+label{display:block;margin-top:24px;padding-top:16px;border-top:1px solid var(--line)}
+input{font:inherit;width:100%;box-sizing:border-box;padding:12px;margin-top:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+#result{font-size:1.2rem;font-weight:700;text-align:center;margin-bottom:0}
+#result.ok{color:var(--go)}
+#result.bad{color:#c0362c}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>我的經緯度</h1>
+  <dl>
+    <dt>緯度</dt><dd id="lat">—</dd>
+    <dt>經度</dt><dd id="lng">—</dd>
+    <dt>誤差範圍</dt><dd id="acc" class="small">—</dd>
+    <dt>更新時間</dt><dd id="time" class="small">—</dd>
+  </dl>
+  <p id="status" role="status">按下按鈕後,請允許瀏覽器取得位置。</p>
+  <button id="get">取得目前位置</button>
+  <button id="copy" class="alt" disabled>複製經緯度</button>
+  <a id="map" target="_blank" rel="noopener" hidden>在 Google 地圖開啟</a>
+  <label for="target">要驗證的經緯度(緯度, 經度)</label>
+  <input id="target" placeholder="例如 24.147700, 120.673600" autocomplete="off">
+  <button id="verify">驗證位置</button>
+  <p id="result" role="status"></p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let coords = "";
+
+function show({coords: c, timestamp}) {
+  const lat = c.latitude.toFixed(6), lng = c.longitude.toFixed(6);
+  coords = `${lat}, ${lng}`;
+  $("lat").textContent = lat;
+  $("lng").textContent = lng;
+  $("acc").textContent = `約 ${Math.round(c.accuracy)} 公尺`;
+  $("time").textContent = new Date(timestamp).toLocaleTimeString("zh-TW");
+  $("status").textContent = "定位成功。";
+  $("map").href = `https://www.google.com/maps?q=${lat},${lng}`;
+  $("map").hidden = false;
+  $("copy").disabled = false;
+  $("get").disabled = false;
+}
+
+function fail(err) {
+  const msg = {
+    1: "定位權限被拒絕。請到瀏覽器的網站設定中允許位置存取,再試一次。",
+    2: "無法判斷位置。請確認裝置的定位服務已開啟。",
+    3: "定位逾時。請移到訊號較好的地方再試一次。"
+  };
+  $("status").textContent = msg[err.code] || "定位失敗,請再試一次。";
+  $("get").disabled = false;
+}
+
+$("get").onclick = () => {
+  if (!navigator.geolocation) {
+    $("status").textContent = "這個瀏覽器不支援定位功能。";
+    return;
+  }
+  $("get").disabled = true;
+  $("status").textContent = "定位中…";
+  navigator.geolocation.getCurrentPosition(show, fail,
+    {enableHighAccuracy: true, timeout: 15000, maximumAge: 0});
+};
+
+$("copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(coords);
+    $("status").textContent = "已複製經緯度。";
+  } catch {
+    $("status").textContent = `無法自動複製,請手動複製:${coords}`;
+  }
+};
+
+const RADIUS = 100; // 公尺
+
+function parseTarget(text) {
+  const parts = text.trim().replace(/[()()]/g, "").split(/[\s,,]+/).filter(Boolean);
+  if (parts.length !== 2) return null;
+  const [lat, lng] = parts.map(Number);
+  return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? {lat, lng} : null;
+}
+
+// Haversine 公式,回傳兩點距離(公尺)
+function distance(lat1, lng1, lat2, lng2) {
+  const rad = d => d * Math.PI / 180;
+  const a = Math.sin(rad(lat2 - lat1) / 2) ** 2 +
+    Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lng2 - lng1) / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+function result(text, type = "") {
+  $("result").textContent = text;
+  $("result").className = type;
+}
+
+$("target").oninput = () => result("");
+
+$("verify").onclick = () => {
+  const text = $("target").value;
+  const target = parseTarget(text);
+  if (!target) return result("請輸入正確格式:緯度, 經度");
+  if (!navigator.geolocation) return result("GPS驗證失敗", "bad");
+  $("verify").disabled = true;
+  result("驗證中…");
+  navigator.geolocation.getCurrentPosition(pos => {
+    $("verify").disabled = false;
+    show(pos);
+    if ($("target").value !== text) return result("");
+    const d = distance(pos.coords.latitude, pos.coords.longitude, target.lat, target.lng);
+    const ok = d <= RADIUS;
+    result(`${ok ? "驗證成功" : "GPS驗證失敗"}(相距 ${Math.round(d)} 公尺)`, ok ? "ok" : "bad");
+  }, err => {
+    $("verify").disabled = false;
+    fail(err);
+    result("GPS驗證失敗", "bad");
+  }, {enableHighAccuracy: true, timeout: 15000, maximumAge: 0});
+};
+</script>
+</body>
+</html>
